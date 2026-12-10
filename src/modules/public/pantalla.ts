@@ -13,7 +13,7 @@ import { ESTADOS_ACTIVOS, ORDEN_DE_ATENCION } from "../turnos/turnos.estados.js"
 
 const querySchema = z.object({ sedeId: z.uuid().optional() }); // por defecto, la primera sede activa
 
-async function resolverSede(sedeId?: string) {
+export async function resolverSede(sedeId?: string) {
   const sede = await prisma.sede.findFirst({
     where: { activa: true, ...(sedeId && { id: sedeId }) },
     orderBy: { creadoEn: "asc" },
@@ -89,7 +89,9 @@ export async function pantalla(req: Request, res: Response) {
 // "event: cola" cuando algo cambia. El navegador la maneja con `new EventSource(url)` y
 // reconecta solo si se corta. No llevamos los datos en el evento: la pantalla, al recibirlo,
 // vuelve a pedir la foto de arriba. Así hay UNA sola fuente de verdad y el evento es diminuto.
-const MAX_PANTALLAS = 100; // tope de conexiones abiertas (cada una ocupa un socket)
+// Tope de conexiones abiertas (cada una ocupa un socket). Las usan las TV y también los celulares
+// de quienes siguen su turno (ver seguimiento.ts), por eso el margen es amplio.
+const MAX_PANTALLAS = 500;
 let abiertas = 0;
 
 export async function pantallaEventos(req: Request, res: Response) {

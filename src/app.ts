@@ -46,7 +46,11 @@ export function createApp() {
       limit: 300,
       standardHeaders: "draft-8",
       legacyHeaders: false,
-      skip: (req) => env.NODE_ENV === "test" || req.path.startsWith("/health"),
+      skip: (req) =>
+        env.NODE_ENV === "test" ||
+        req.path.startsWith("/health") ||
+        // El seguimiento de turnos tiene su propio límite (más amplio): ver public.routes.ts.
+        req.path.startsWith("/api/v1/public/turnos/"),
     }),
   );
 
