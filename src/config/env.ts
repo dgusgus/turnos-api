@@ -15,6 +15,11 @@ const envSchema = z.object({
   CITA_MAX_DIAS_ANTICIPACION: z.coerce.number().int().min(1).default(30),
   CITA_MIN_ANTICIPACION_MIN: z.coerce.number().int().min(0).default(60),
   CITA_PENDIENTE_EXPIRA_HORAS: z.coerce.number().int().min(1).default(24),
+  // "false" apaga las tareas programadas en esta instancia (si algún día corres varias, deja una activa)
+  JOBS_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
   // "true" cuando la API está detrás de un proxy/hosting (Nginx, Render, etc.)
   TRUST_PROXY: z
     .enum(["true", "false"])
