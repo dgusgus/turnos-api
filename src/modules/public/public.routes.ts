@@ -1,5 +1,7 @@
 import { Router } from "express";
+import { captcha } from "../../common/middlewares/captcha.js";
 import { limiter } from "../../common/middlewares/rate-limit.js";
+import { listaEsperaPublicController } from "../lista-espera/lista-espera.controller.js";
 import { publicController } from "./public.controller.js";
 import { pantalla, pantallaEventos } from "./pantalla.js";
 import { seguimientoTurno } from "./seguimiento.js";
@@ -20,6 +22,9 @@ const limiteConsultar = limiter({ windowMs: 15 * 60 * 1000, limit: 30 }); // fre
 const limiteSeguimiento = limiter({ windowMs: 15 * 60 * 1000, limit: 600 });
 const limiteCancelar = limiter({ windowMs: 15 * 60 * 1000, limit: 20 });
 
+// Lista de espera: cuando el día está completo (mismo tope que reservar: frena el abuso)
+publicRouter.post("/lista-espera", limiteReservar, captcha, listaEsperaPublicController.unirse);
+
 // Lectura
 publicRouter.get("/servicios", publicController.servicios);
 publicRouter.get("/disponibilidad", publicController.disponibilidad);
@@ -31,7 +36,8 @@ publicRouter.get("/pantalla/eventos", pantallaEventos);
 publicRouter.get("/turnos/:codigo", limiteSeguimiento, seguimientoTurno);
 
 // Citas (sin sesión: se identifican con el enlace secreto o con código + CI)
-publicRouter.post("/citas", limiteReservar, publicController.crearCita);
+publicRouter.post("/citas", limiteReservar, captcha, publicController.crearCita);
 publicRouter.post("/citas/consulta", limiteConsultar, publicController.consultar); // antes de /:token
 publicRouter.get("/citas/:token", publicController.citaPorToken);
 publicRouter.post("/citas/:token/cancelar", limiteCancelar, publicController.cancelar);
+publicRouter.post("/citas/:token/reprogramar", limiteCancelar, publicController.reprogramar);

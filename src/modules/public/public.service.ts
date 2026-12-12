@@ -34,7 +34,7 @@ const SERVICIO_RESUMEN = { select: { nombre: true, prefijo: true } } as const;
 const esConflictoUnico = (e: unknown) =>
   typeof e === "object" && e !== null && "code" in e && e.code === "P2002";
 
-async function cargarServicioParaCitas(servicioId: string, sedeId?: string) {
+export async function cargarServicioParaCitas(servicioId: string, sedeId?: string) {
   const servicio = await prisma.servicio.findFirst({
     where: {
       id: servicioId,
@@ -49,10 +49,10 @@ async function cargarServicioParaCitas(servicioId: string, sedeId?: string) {
   return servicio;
 }
 
-type ServicioConHorarios = Awaited<ReturnType<typeof cargarServicioParaCitas>>;
+export type ServicioConHorarios = Awaited<ReturnType<typeof cargarServicioParaCitas>>;
 
 // Solo se puede reservar desde hoy hasta CITA_MAX_DIAS_ANTICIPACION días adelante.
-function validarRango(fecha: string, tz: string, ahora: Date) {
+export function validarRango(fecha: string, tz: string, ahora: Date) {
   const hoy = hoyLocal(tz, ahora);
   if (fecha < hoy || fecha > sumarDias(hoy, env.CITA_MAX_DIAS_ANTICIPACION)) {
     throw AppError.badRequest(
@@ -62,7 +62,7 @@ function validarRango(fecha: string, tz: string, ahora: Date) {
 }
 
 // Las franjas del día: horarios del servicio ese día de la semana, salvo feriados.
-async function franjasDelDia(servicio: ServicioConHorarios, fecha: string) {
+export async function franjasDelDia(servicio: ServicioConHorarios, fecha: string) {
   const feriado = await prisma.diaNoLaborable.findUnique({
     where: { sedeId_fecha: { sedeId: servicio.sedeId, fecha: fechaADate(fecha) } },
   });
@@ -74,6 +74,57 @@ async function franjasDelDia(servicio: ServicioConHorarios, fecha: string) {
     servicio.duracionMin,
   );
   return { franjas, cerrado: franjas.length === 0 ? "Sin atención ese día" : null };
+}
+
+// Las franjas de un día con su estado libre/ocupada. Lo comparten: la disponibilidad pública,
+// la lista de espera ("¿el día está completo?") y el panel del personal.
+export async function franjasConEstado(servicio: ServicioConHorarios, fecha: string, ahora: Date) {
+  const tz = servicio.sede.zonaHoraria;
+  const { franjas, cerrado } = await franjasDelDia(servicio, fecha);
+  const { desde, hasta } = limitesDelDia(fecha, tz);
+  const ocupadas = await prisma.cita.findMany({
+    where: {
+      servicioId: servicio.id,
+      inicio: { gte: desde, lt: hasta },
+      estado: { in: ESTADOS_OCUPAN },
+    },
+    select: { inicio: true },
+  });
+  const ocupadasMs = new Set(ocupadas.map((c) => c.inicio.getTime()));
+  const minimoMs = ahora.getTime() + env.CITA_MIN_ANTICIPACION_MIN * 60_000;
+
+  return {
+    cerrado,
+    minimoMs,
+    franjas: franjas.map((f) => {
+      const inicio = localAUtc(fecha, f.inicioMin, tz);
+      return {
+        hora: minAHora(f.inicioMin),
+        inicio: inicio.toISOString(),
+        fin: localAUtc(fecha, f.finMin, tz).toISOString(),
+        libre: !ocupadasMs.has(inicio.getTime()) && inicio.getTime() >= minimoMs,
+      };
+    }),
+  };
+}
+
+// La hora pedida debe ser EXACTAMENTE una franja válida del servicio (no confiamos en el
+// cliente), dentro del rango reservable y con la anticipación mínima. Devuelve inicio y fin.
+// La usan reservar y reprogramar: una sola regla para las dos.
+async function validarHora(servicio: ServicioConHorarios, inicioISO: string, ahora: Date) {
+  const tz = servicio.sede.zonaHoraria;
+  const pedida = partesLocales(new Date(inicioISO), tz);
+  validarRango(pedida.fecha, tz, ahora);
+  const { franjas } = await franjasDelDia(servicio, pedida.fecha);
+  const franja = franjas.find((f) => f.inicioMin === pedida.min);
+  if (!franja) throw AppError.badRequest("Ese horario no existe para el servicio elegido");
+
+  const inicio = localAUtc(pedida.fecha, franja.inicioMin, tz);
+  const fin = localAUtc(pedida.fecha, franja.finMin, tz);
+  if (inicio.getTime() < ahora.getTime() + env.CITA_MIN_ANTICIPACION_MIN * 60_000) {
+    throw AppError.badRequest("Ya no se puede reservar ese horario, elige uno más adelante");
+  }
+  return { inicio, fin };
 }
 
 async function buscarPorToken(token: string) {
@@ -102,14 +153,7 @@ export const publicService = {
     const tz = servicio.sede.zonaHoraria;
     validarRango(fecha, tz, ahora);
 
-    const { franjas, cerrado } = await franjasDelDia(servicio, fecha);
-    const { desde, hasta } = limitesDelDia(fecha, tz);
-    const ocupadas = await prisma.cita.findMany({
-      where: { servicioId, inicio: { gte: desde, lt: hasta }, estado: { in: ESTADOS_OCUPAN } },
-      select: { inicio: true },
-    });
-    const ocupadasMs = new Set(ocupadas.map((c) => c.inicio.getTime()));
-    const minimoMs = ahora.getTime() + env.CITA_MIN_ANTICIPACION_MIN * 60_000;
+    const { franjas, cerrado } = await franjasConEstado(servicio, fecha, ahora);
 
     return {
       servicio: {
@@ -120,15 +164,7 @@ export const publicService = {
       },
       fecha,
       cerrado,
-      franjas: franjas.map((f) => {
-        const inicio = localAUtc(fecha, f.inicioMin, tz);
-        return {
-          hora: minAHora(f.inicioMin),
-          inicio: inicio.toISOString(),
-          fin: localAUtc(fecha, f.finMin, tz).toISOString(),
-          libre: !ocupadasMs.has(inicio.getTime()) && inicio.getTime() >= minimoMs,
-        };
-      }),
+      franjas,
     };
   },
 
@@ -146,20 +182,9 @@ export const publicService = {
   ) {
     await liberarPendientesVencidas(ahora);
     const servicio = await cargarServicioParaCitas(input.servicioId, personal?.sedeId);
-    const tz = servicio.sede.zonaHoraria;
 
-    // 1) La hora pedida debe ser EXACTAMENTE una franja válida (no confiamos en el cliente).
-    const pedida = partesLocales(new Date(input.inicio), tz);
-    validarRango(pedida.fecha, tz, ahora);
-    const { franjas } = await franjasDelDia(servicio, pedida.fecha);
-    const franja = franjas.find((f) => f.inicioMin === pedida.min);
-    if (!franja) throw AppError.badRequest("Ese horario no existe para el servicio elegido");
-
-    const inicio = localAUtc(pedida.fecha, franja.inicioMin, tz);
-    const fin = localAUtc(pedida.fecha, franja.finMin, tz);
-    if (inicio.getTime() < ahora.getTime() + env.CITA_MIN_ANTICIPACION_MIN * 60_000) {
-      throw AppError.badRequest("Ya no se puede reservar ese horario, elige uno más adelante");
-    }
+    // 1) La hora debe ser una franja válida del servicio (ver validarHora).
+    const { inicio, fin } = await validarHora(servicio, input.inicio, ahora);
 
     // 2) Límite por persona (CI o teléfono): frena que el PÚBLICO acapare horarios. No aplica al personal.
     if (!personal) {
@@ -269,6 +294,60 @@ export const publicService = {
     });
     if (count === 0) throw AppError.conflict("Esta cita ya no se puede cancelar");
     return toSeguimientoDto({ ...cita, estado: "CANCELADA" });
+  },
+
+  // CAMBIAR EL HORARIO de una cita con el enlace secreto.
+  //
+  // ¿Por qué se ACTUALIZA la misma cita y no "cancelar + crear otra"? Porque así el código y el
+  // enlace de la persona siguen valiendo, y el cambio es atómico: la base de datos mueve la cita
+  // de una hora a otra en un solo UPDATE (si la hora nueva fue tomada, el índice único parcial lo
+  // rechaza y la cita se queda donde estaba; nunca queda sin hora).
+  //
+  // Decisión: el estado NO cambia. Una cita CONFIRMADA sigue confirmada (la aprobación fue por el
+  // trámite de la persona, no por una hora concreta) y una PENDIENTE sigue pendiente.
+  async reprogramar(token: string, inicioISO: string, ahora = new Date()) {
+    await liberarPendientesVencidas(ahora);
+    const cita = await buscarPorToken(token);
+    if (!puedeCancelar(cita.estado as EstadoCita) || cita.inicio.getTime() <= ahora.getTime()) {
+      throw AppError.conflict("Esta cita ya no se puede reprogramar");
+    }
+    if (cita.reprogramaciones >= env.CITA_MAX_REPROGRAMACIONES) {
+      throw AppError.conflict(
+        `Ya cambiaste el horario ${cita.reprogramaciones} ${cita.reprogramaciones === 1 ? "vez" : "veces"} (el máximo). Si necesitas otro cambio, comunícate con nosotros.`,
+      );
+    }
+
+    const servicio = await cargarServicioParaCitas(cita.servicioId, cita.sedeId);
+    const { inicio, fin } = await validarHora(servicio, inicioISO, ahora);
+    if (inicio.getTime() === cita.inicio.getTime()) {
+      throw AppError.badRequest("Elige un horario distinto al actual");
+    }
+
+    try {
+      // Condiciones en el where: sigue vigente y nadie la cambió entre la lectura y la escritura.
+      const { count } = await prisma.cita.updateMany({
+        where: {
+          id: cita.id,
+          estado: { in: ESTADOS_VIGENTES },
+          reprogramaciones: cita.reprogramaciones,
+        },
+        data: { inicio, fin, reprogramaciones: { increment: 1 } },
+      });
+      if (count === 0) {
+        throw AppError.conflict("La cita cambió mientras la editabas. Vuelve a abrir tu enlace.");
+      }
+    } catch (e) {
+      if (esConflictoUnico(e)) {
+        throw AppError.conflict("Ese horario acaba de ser reservado por otra persona, elige otro");
+      }
+      throw e;
+    }
+    return toSeguimientoDto({
+      ...cita,
+      inicio,
+      fin,
+      reprogramaciones: cita.reprogramaciones + 1,
+    });
   },
 
   // Agenda del día para cualquiera: sirve para ver horarios ocupados, el estado de las

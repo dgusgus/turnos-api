@@ -22,8 +22,8 @@ datasource db {
 // Roles del PERSONAL. El público (padres, tutores) NO tiene cuenta ni rol:
 // pide citas sin iniciar sesión y se identifica con un código y un enlace secreto.
 enum Rol {
-  ADMIN        // configura sedes, servicios, horarios, usuarios
-  OPERADOR     // secretaría/caja/dirección: aprueba citas, llama y atiende turnos
+  ADMIN // configura sedes, servicios, horarios, usuarios
+  OPERADOR // secretaría/caja/dirección: aprueba citas, llama y atiende turnos
 }
 
 // Ciclo de vida de una cita:
@@ -35,18 +35,25 @@ enum Rol {
 //
 // Un servicio con `requiereAprobacion = false` crea la cita ya CONFIRMADA.
 enum EstadoCita {
-  PENDIENTE    // pidió la cita; espera que el personal la apruebe
-  CONFIRMADA   // aprobada (o aprobada automáticamente); aún no llega
-  EN_COLA      // hizo check-in: ya tiene un turno asociado
+  PENDIENTE // pidió la cita; espera que el personal la apruebe
+  CONFIRMADA // aprobada (o aprobada automáticamente); aún no llega
+  EN_COLA // hizo check-in: ya tiene un turno asociado
   ATENDIDA
-  RECHAZADA    // el personal la rechazó (con motivo) o venció sin respuesta
-  CANCELADA    // la canceló la propia persona
+  RECHAZADA // el personal la rechazó (con motivo) o venció sin respuesta
+  CANCELADA // la canceló la propia persona
   NO_ASISTIO
+}
+
+enum EstadoListaEspera {
+  ESPERANDO // anotada; el personal aún no le ofrece hora
+  ASIGNADA // el personal le dio una hora: ya existe su cita (citaId)
+  CANCELADA // el personal la descartó (no contestó, ya no la necesita...)
+  VENCIDA // pasó el día que quería sin que se liberara una hora
 }
 
 enum EstadoTurno {
   ESPERANDO
-  LLAMADO          // el operador lo llamó, aún no se presenta en ventanilla
+  LLAMADO // el operador lo llamó, aún no se presenta en ventanilla
   ATENDIENDO
   FINALIZADO
   NO_SE_PRESENTO
@@ -58,15 +65,15 @@ enum EstadoTurno {
 // así la cola se ordena: preferencial -> cita -> normal.
 enum PrioridadTurno {
   PREFERENCIAL // adultos mayores, embarazadas, personas con discapacidad
-  CITA         // llegó con cita reservada
+  CITA // llegó con cita reservada
   NORMAL
 }
 
 enum OrigenTurno {
-  MOSTRADOR    // lo generó el OPERADOR en el lugar (único origen en Nivel 1)
-  WEB          // (Nivel 2) autoservicio: QR o tótem en el colegio
-  CITA         // se generó por check-in de una cita
-  FICHA        // se generó por check-in de una ficha
+  MOSTRADOR // lo generó el OPERADOR en el lugar (único origen en Nivel 1)
+  WEB // (Nivel 2) autoservicio: QR o tótem en el colegio
+  CITA // se generó por check-in de una cita
+  FICHA // se generó por check-in de una ficha
 }
 
 // Ciclo de vida de una FICHA (número con cupo limitado por día, sin hora):
@@ -75,11 +82,11 @@ enum OrigenTurno {
 //      │                                        └──no se presentó──▶ NO_ASISTIO
 //      └──cancelar──▶ CANCELADA
 enum EstadoFicha {
-  ACTIVA       // entregada; espera su día
-  EN_COLA      // hizo check-in: ya tiene un turno asociado
+  ACTIVA // entregada; espera su día
+  EN_COLA // hizo check-in: ya tiene un turno asociado
   ATENDIDA
   NO_ASISTIO
-  CANCELADA    // libera su cupo (el número no se reutiliza)
+  CANCELADA // libera su cupo (el número no se reutiliza)
 }
 
 // ------------------------------------------------------------
@@ -89,12 +96,12 @@ enum EstadoFicha {
 // Sede: permite crecer a varias unidades/turnos (mañana, tarde) sin
 // rediseñar. Para un solo colegio, tendrás una sola fila.
 model Sede {
-  id          String   @id @default(uuid())
-  nombre      String
-  direccion   String?
-  zonaHoraria String   @default("America/La_Paz")
-  activa      Boolean  @default(true)
-  creadoEn    DateTime @default(now())
+  id            String   @id @default(uuid())
+  nombre        String
+  direccion     String?
+  zonaHoraria   String   @default("America/La_Paz")
+  activa        Boolean  @default(true)
+  creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
   usuarios         Usuario[]
@@ -104,6 +111,7 @@ model Sede {
   citas            Cita[]
   turnos           Turno[]
   fichas           Ficha[]
+  listaEspera      ListaEspera[]
 
   @@map("sedes")
 }
@@ -116,14 +124,15 @@ model Usuario {
   nombre        String
   rol           Rol      @default(OPERADOR)
   activo        Boolean  @default(true)
-  sedeId        String?  // sede donde trabaja; null = ve todas las sedes
+  sedeId        String? // sede donde trabaja; null = ve todas las sedes
   creadoEn      DateTime @default(now())
   actualizadoEn DateTime @updatedAt
 
-  sede            Sede?   @relation(fields: [sedeId], references: [id])
-  turnosAtendidos Turno[]
-  citasDecididas  Cita[]  @relation("CitaDecididaPor")
-  fichasEmitidas  Ficha[] @relation("FichaEmitidaPor")
+  sede                 Sede?         @relation(fields: [sedeId], references: [id])
+  turnosAtendidos      Turno[]
+  citasDecididas       Cita[]        @relation("CitaDecididaPor")
+  fichasEmitidas       Ficha[]       @relation("FichaEmitidaPor")
+  listaEsperaResueltas ListaEspera[] @relation("ListaEsperaResueltaPor")
 
   @@index([sedeId])
   @@map("usuarios")
@@ -154,29 +163,30 @@ model Solicitante {
 // Servicio = tipo de trámite: Inscripciones, Pensiones (caja),
 // Certificados, Reunión con dirección, etc.
 model Servicio {
-  id          String   @id @default(uuid())
-  sedeId      String
-  nombre      String
-  descripcion String?
-  prefijo     String   // letra del turno: "A" -> A-001
-  duracionMin Int      @default(15) // base para calcular las franjas de citas
-  permiteCita Boolean  @default(true)
+  id                 String   @id @default(uuid())
+  sedeId             String
+  nombre             String
+  descripcion        String?
+  prefijo            String // letra del turno: "A" -> A-001
+  duracionMin        Int      @default(15) // base para calcular las franjas de citas
+  permiteCita        Boolean  @default(true)
   // false = la cita queda CONFIRMADA al reservar (ej. certificados, caja).
   // true  = queda PENDIENTE hasta que el personal la apruebe (ej. Dirección).
-  requiereAprobacion Boolean @default(false)
+  requiereAprobacion Boolean  @default(false)
   // FICHAS: cuántas se entregan por día. null = el servicio no usa fichas.
-  fichasPorDia Int?
-  activo      Boolean  @default(true)
-  creadoEn    DateTime @default(now())
-  actualizadoEn DateTime @updatedAt
+  fichasPorDia       Int?
+  activo             Boolean  @default(true)
+  creadoEn           DateTime @default(now())
+  actualizadoEn      DateTime @updatedAt
 
-  sede         Sede                 @relation(fields: [sedeId], references: [id])
-  horarios     HorarioAtencion[]
-  ventanillas  VentanillaServicio[]
-  citas        Cita[]
-  turnos       Turno[]
-  fichas       Ficha[]
-  contadores   ContadorTurno[]
+  sede        Sede                 @relation(fields: [sedeId], references: [id])
+  horarios    HorarioAtencion[]
+  ventanillas VentanillaServicio[]
+  citas       Cita[]
+  turnos      Turno[]
+  fichas      Ficha[]
+  listaEspera ListaEspera[]
+  contadores  ContadorTurno[]
 
   @@unique([sedeId, nombre])
   @@unique([sedeId, prefijo])
@@ -185,10 +195,10 @@ model Servicio {
 
 // Ventanilla: el puesto físico donde se atiende (Ventanilla 1, Secretaría).
 model Ventanilla {
-  id      String  @id @default(uuid())
-  sedeId  String
-  nombre  String
-  activa  Boolean @default(true)
+  id     String  @id @default(uuid())
+  sedeId String
+  nombre String
+  activa Boolean @default(true)
 
   sede      Sede                 @relation(fields: [sedeId], references: [id])
   servicios VentanillaServicio[]
@@ -217,7 +227,7 @@ model VentanillaServicio {
 model HorarioAtencion {
   id         String @id @default(uuid())
   servicioId String
-  diaSemana  Int    // 1 = lunes ... 7 = domingo
+  diaSemana  Int // 1 = lunes ... 7 = domingo
   inicioMin  Int
   finMin     Int
 
@@ -283,18 +293,22 @@ model Cita {
   estudianteCurso  String
   motivo           String
 
-  motivoRechazo String?   // lo ve quien reservó, en "mi cita"
-  decididaPorId String?   // operador que aprobó o rechazó (null si fue automático)
-  decididaEn    DateTime?
-  canceladaEn   DateTime?
-  creadoEn      DateTime  @default(now())
-  actualizadoEn DateTime  @updatedAt
+  motivoRechazo    String? // lo ve quien reservó, en "mi cita"
+  decididaPorId    String? // operador que aprobó o rechazó (null si fue automático)
+  decididaEn       DateTime?
+  canceladaEn      DateTime?
+  // Cuántas veces la persona cambió el horario (tope: CITA_MAX_REPROGRAMACIONES). Frena que
+  // alguien "salte" de hora en hora acaparando y liberando horarios.
+  reprogramaciones Int       @default(0)
+  creadoEn         DateTime  @default(now())
+  actualizadoEn    DateTime  @updatedAt
 
-  sede        Sede        @relation(fields: [sedeId], references: [id])
-  servicio    Servicio    @relation(fields: [servicioId], references: [id])
-  solicitante Solicitante @relation(fields: [solicitanteId], references: [id])
-  decididaPor Usuario?    @relation("CitaDecididaPor", fields: [decididaPorId], references: [id])
-  turno       Turno?      // se crea al hacer check-in
+  sede        Sede         @relation(fields: [sedeId], references: [id])
+  servicio    Servicio     @relation(fields: [servicioId], references: [id])
+  solicitante Solicitante  @relation(fields: [solicitanteId], references: [id])
+  decididaPor Usuario?     @relation("CitaDecididaPor", fields: [decididaPorId], references: [id])
+  turno       Turno? // se crea al hacer check-in
+  listaEspera ListaEspera? // si esta cita salió de la lista de espera
 
   @@index([sedeId, inicio])
   @@index([servicioId, inicio])
@@ -305,32 +319,32 @@ model Cita {
 
 // Turno: lugar en la cola. Una cita se convierte en turno al llegar.
 model Turno {
-  id            String         @id @default(uuid())
+  id            String  @id @default(uuid())
   sedeId        String
   servicioId    String
-  citaId        String?        @unique // 1 cita -> máximo 1 turno
-  fichaId       String?        @unique // 1 ficha -> máximo 1 turno
-  solicitanteId String?        // null si es visitante sin registro
-  ventanillaId  String?        // se asigna al llamarlo
-  atendidoPorId String?        // operador que lo atendió
+  citaId        String? @unique // 1 cita -> máximo 1 turno
+  fichaId       String? @unique // 1 ficha -> máximo 1 turno
+  solicitanteId String? // null si es visitante sin registro
+  ventanillaId  String? // se asigna al llamarlo
+  atendidoPorId String? // operador que lo atendió
 
-  fecha         DateTime       @db.Date // día operativo; el contador se reinicia cada día
-  numero        Int            // 1, 2, 3... por servicio y día
-  codigo        String         // "A-012", lo que ve el público
-  numeroFicha   Int?           // si nació de una ficha: su número (las fichas se atienden por número)
-  prioridad     PrioridadTurno @default(NORMAL)
-  origen        OrigenTurno    @default(MOSTRADOR)
-  estado        EstadoTurno    @default(ESPERANDO)
+  fecha       DateTime       @db.Date // día operativo; el contador se reinicia cada día
+  numero      Int // 1, 2, 3... por servicio y día
+  codigo      String // "A-012", lo que ve el público
+  numeroFicha Int? // si nació de una ficha: su número (las fichas se atienden por número)
+  prioridad   PrioridadTurno @default(NORMAL)
+  origen      OrigenTurno    @default(MOSTRADOR)
+  estado      EstadoTurno    @default(ESPERANDO)
 
   nombreVisitante      String? // para turnos de mostrador sin registro
   estudianteReferencia String?
   observacion          String?
 
   // Marcas de tiempo: de aquí salen los reportes y el tiempo estimado de espera
-  creadoEn          DateTime  @default(now())
-  llamadoEn         DateTime?
-  inicioAtencionEn  DateTime?
-  finAtencionEn     DateTime?
+  creadoEn         DateTime  @default(now())
+  llamadoEn        DateTime?
+  inicioAtencionEn DateTime?
+  finAtencionEn    DateTime?
 
   sede        Sede         @relation(fields: [sedeId], references: [id])
   servicio    Servicio     @relation(fields: [servicioId], references: [id])
@@ -367,19 +381,19 @@ model ContadorTurno {
 // El día de la ficha, la persona llega, hace check-in y entra a la cola (se atiende por número).
 // Código visible: "P-F012" (prefijo del servicio + F + número); no choca con un turno ("P-012").
 model Ficha {
-  id           String      @id @default(uuid())
-  sedeId       String
-  servicioId   String
-  fecha        DateTime    @db.Date // el día para el que vale la ficha
-  numero       Int         // 1, 2, 3... por servicio y fecha; no se reutiliza si se cancela
-  codigo       String
-  estado       EstadoFicha @default(ACTIVA)
+  id         String      @id @default(uuid())
+  sedeId     String
+  servicioId String
+  fecha      DateTime    @db.Date // el día para el que vale la ficha
+  numero     Int // 1, 2, 3... por servicio y fecha; no se reutiliza si se cancela
+  codigo     String
+  estado     EstadoFicha @default(ACTIVA)
 
-  nombre       String      // a quién se le entregó
+  nombre       String // a quién se le entregó
   documento    String?
   telefono     String?
-  referencia   String?     // la persona atendida (hijo, paciente), según el rubro
-  emitidaPorId String?     // operador que la entregó
+  referencia   String? // la persona atendida (hijo, paciente), según el rubro
+  emitidaPorId String? // operador que la entregó
 
   creadoEn      DateTime  @default(now())
   canceladaEn   DateTime?
@@ -388,10 +402,48 @@ model Ficha {
   sede       Sede     @relation(fields: [sedeId], references: [id])
   servicio   Servicio @relation(fields: [servicioId], references: [id])
   emitidaPor Usuario? @relation("FichaEmitidaPor", fields: [emitidaPorId], references: [id])
-  turno      Turno?   // se crea al hacer check-in
+  turno      Turno? // se crea al hacer check-in
 
   // No pueden existir dos "P-F012" el mismo día
   @@unique([servicioId, fecha, numero])
   @@index([sedeId, fecha])
   @@map("fichas")
+}
+
+// ---------------------------------------------------------------------------
+// LISTA DE ESPERA: cuando un día está completo, la persona se anota para ESE día. Si alguien
+// cancela y se libera una hora, el personal ve la lista, le ofrece la hora y la convierte en
+// cita (citaId). Guarda los mismos datos que una cita para no pedirlos dos veces.
+//
+// Índice único parcial (a mano en la migración, como el de citas): una misma persona (CI) no
+// puede estar dos veces ESPERANDO para el mismo servicio y día.
+// ---------------------------------------------------------------------------
+model ListaEspera {
+  id         String            @id @default(uuid())
+  sedeId     String
+  servicioId String
+  fecha      DateTime          @db.Date // el día que la persona quería
+  estado     EstadoListaEspera @default(ESPERANDO)
+
+  documento        String
+  nombres          String
+  apellidos        String
+  telefono         String
+  estudianteNombre String
+  estudianteCurso  String
+  motivo           String
+
+  citaId        String?   @unique // la cita que se creó al asignarle hora
+  resueltaPorId String? // quien la asignó o descartó
+  resueltaEn    DateTime?
+  creadoEn      DateTime  @default(now())
+  actualizadoEn DateTime  @updatedAt
+
+  sede        Sede     @relation(fields: [sedeId], references: [id])
+  servicio    Servicio @relation(fields: [servicioId], references: [id])
+  cita        Cita?    @relation(fields: [citaId], references: [id])
+  resueltaPor Usuario? @relation("ListaEsperaResueltaPor", fields: [resueltaPorId], references: [id])
+
+  @@index([sedeId, estado, fecha])
+  @@map("lista_espera")
 }

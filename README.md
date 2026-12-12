@@ -104,6 +104,8 @@ Respuestas: `{ "data": ..., "meta": ... }` o `{ "error": { "code", "message", "d
 | POST   | `/citas/consulta`                  | `{codigo, documento}` → estado y motivo de rechazo    | 30 / 15 min   |
 | GET    | `/citas/:token`                    | Mi cita completa (enlace secreto)                     | global        |
 | POST   | `/citas/:token/cancelar`           | Cancelar mi cita                                      | 20 / 15 min   |
+| POST   | `/citas/:token/reprogramar`        | `{inicio}` Cambiar la hora (mismo código y enlace)    | 20 / 15 min   |
+| POST   | `/lista-espera`                    | Anotarse cuando el día está completo                  | 15 / hora     |
 
 **Personal (JWT)**
 
@@ -116,9 +118,19 @@ Respuestas: `{ "data": ..., "meta": ... }` o `{ "error": { "code", "message", "d
 | POST       | `/citas/:id/rechazar` `{motivo}`                                 | ADMIN, OPERADOR                                   |
 | GET / POST | `/servicios` · GET / PATCH / DELETE `/servicios/:id`             | ADMIN (Paso 2)                                    |
 | PUT        | `/servicios/:id/horarios` `{horarios:[{diaSemana,desde,hasta}]}` | ADMIN: reemplaza la semana completa               |
+| GET        | `/lista-espera?estado`                                           | ADMIN, OPERADOR: quién espera y si hay horas libres |
+| POST       | `/lista-espera/:id/asignar` `{inicio}`                           | ADMIN, OPERADOR: crea su cita (confirmada)        |
+| POST       | `/lista-espera/:id/descartar`                                    | ADMIN, OPERADOR: sacarla de la lista              |
+| GET        | `/reportes/resumen?desde&hasta&servicioId`                       | ADMIN: espera, atención, horas pico, ausencias    |
+| GET        | `/reportes/turnos.csv?desde&hasta&servicioId`                    | ADMIN: detalle turno por turno para Excel         |
 | GET / POST | `/dias-no-laborables` · DELETE `/dias-no-laborables/:id`         | ADMIN (feriados, suspensiones)                    |
 
 `PATCH /servicios/:id`, `PUT .../horarios` y `POST /dias-no-laborables` responden `{ data, advertencias: [] }`: guardan igual, pero avisan si el cambio afecta a citas ya reservadas (que **no** se tocan solas).
+
+**Reprogramar y lista de espera (cómo funcionan)**
+- **Reprogramar** *mueve la misma cita* (mismo código y enlace) con un solo `UPDATE`: si la hora nueva fue tomada, el índice único parcial la rechaza y la cita se queda donde estaba. Tope: `CITA_MAX_REPROGRAMACIONES` (2). El estado no cambia.
+- **Lista de espera** solo acepta anotarse si el día está **completo** (si hay horas libres, que reserve). Tope `LISTA_ESPERA_MAX_POR_DIA` y una sola vez por CI y día (índice único parcial). Al asignar, el operador reclama el registro con un `UPDATE` condicional, crea la cita con las reglas de siempre y, si falla, la persona **vuelve** a la lista. Las que quedaron de días pasados vencen en el cierre del día.
+- Aún no hay avisos automáticos: el operador llama por teléfono. Cuando existan notificaciones, se enganchan en `lista-espera.service.ts`.
 
 ### Qué ve cada quien (privacidad)
 

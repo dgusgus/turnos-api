@@ -54,6 +54,11 @@ export const tokenParamSchema = z.object({
   token: z.string().min(20, "Enlace inválido").max(128, "Enlace inválido"),
 });
 
+// Cambiar el horario: solo la hora nueva (el enlace secreto ya identifica la cita).
+export const reprogramarSchema = z.object({
+  inicio: z.iso.datetime("Hora de inicio inválida"),
+});
+
 export type CrearCitaInput = z.infer<typeof crearCitaSchema>;
 export type ConsultaInput = z.infer<typeof consultaSchema>;
 export type AgendaQuery = z.infer<typeof agendaQuerySchema>;

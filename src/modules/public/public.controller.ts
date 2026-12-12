@@ -4,6 +4,7 @@ import {
   consultaSchema,
   crearCitaSchema,
   disponibilidadQuerySchema,
+  reprogramarSchema,
   tokenParamSchema,
 } from "./public.dto.js";
 import { toServicioPublicoDto } from "./public.mapper.js";
@@ -37,6 +38,12 @@ export const publicController = {
   async citaPorToken(req: Request, res: Response) {
     const { token } = tokenParamSchema.parse(req.params);
     res.json({ data: await publicService.porToken(token) });
+  },
+
+  async reprogramar(req: Request, res: Response) {
+    const { token } = tokenParamSchema.parse(req.params);
+    const { inicio } = reprogramarSchema.parse(req.body);
+    res.json({ data: await publicService.reprogramar(token, inicio) });
   },
 
   async cancelar(req: Request, res: Response) {

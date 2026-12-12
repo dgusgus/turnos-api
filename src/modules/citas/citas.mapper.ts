@@ -1,3 +1,4 @@
+import { env } from "../../config/env.js";
 import { type EstadoCita, puedeCancelar } from "./citas.estados.js";
 
 // Mappers: deciden QUÉ campos de una cita sale de la API. Hay tres "vistas", cada una
@@ -16,6 +17,7 @@ interface ServicioResumen {
 export interface CitaRow {
   id: string;
   codigoPublico: string;
+  servicioId: string;
   inicio: Date;
   fin: Date;
   estado: string;
@@ -26,6 +28,7 @@ export interface CitaRow {
   estudianteCurso: string;
   motivo: string;
   motivoRechazo: string | null;
+  reprogramaciones: number;
   decididaEn: Date | null;
   creadoEn: Date;
   servicio: ServicioResumen & { id?: string };
@@ -58,14 +61,24 @@ export const toConsultaDto = (c: CitaRow) => ({
   motivoRechazo: c.motivoRechazo,
 });
 
+// ¿Puede la persona cambiar el horario? Mismas condiciones que cancelar + no haber gastado
+// sus cambios.
+const puedeReprogramar = (c: CitaRow) =>
+  puedeCancelar(c.estado as EstadoCita) &&
+  c.inicio.getTime() > Date.now() &&
+  c.reprogramaciones < env.CITA_MAX_REPROGRAMACIONES;
+
 export const toSeguimientoDto = (c: CitaRow) => ({
   ...toConsultaDto(c),
+  servicioId: c.servicioId, // para ofrecer horarios alternativos al cambiar la hora (es un dato público)
   nombres: c.nombres,
   apellidos: c.apellidos,
   estudianteNombre: c.estudianteNombre,
   estudianteCurso: c.estudianteCurso,
   motivo: c.motivo,
   puedeCancelar: puedeCancelar(c.estado as EstadoCita) && c.inicio.getTime() > Date.now(),
+  puedeReprogramar: puedeReprogramar(c),
+  reprogramacionesRestantes: Math.max(0, env.CITA_MAX_REPROGRAMACIONES - c.reprogramaciones),
 });
 
 export const toCitaStaffDto = (c: CitaRow & { solicitante: { documento: string } }) => ({

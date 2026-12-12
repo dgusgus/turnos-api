@@ -10,6 +10,10 @@ const server = app.listen(env.PORT, () => {
   logger.info(`API lista en http://localhost:${env.PORT} (${env.NODE_ENV})`);
 });
 
+if (env.NODE_ENV === "production" && !env.TURNSTILE_SECRET_KEY) {
+  logger.warn("TURNSTILE_SECRET_KEY vacío: reservar y lista de espera quedan SIN captcha");
+}
+
 // Tareas periódicas (vencer citas, cierre del día...). JOBS_ENABLED=false las apaga en esta instancia.
 const detenerJobs = env.JOBS_ENABLED ? iniciarJobs() : () => {};
 

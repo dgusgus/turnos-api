@@ -15,6 +15,7 @@ import { fechaADate, hoyLocal, limitesDelDia } from "../lib/time.js";
 //   Cita/ficha EN_COLA cuyo turno no se atendió → NO_ASISTIO; si se atendió → ATENDIDA
 //   Cita CONFIRMADA   de un día pasado → NO_ASISTIO      (nunca hizo check-in)
 //   Ficha ACTIVA      de un día pasado → NO_ASISTIO
+//   Lista de espera ESPERANDO de un día pasado → VENCIDA (ya no sirve esa fecha)
 //
 // IDEMPOTENTE: solo toca filas de días ANTERIORES a hoy y que siguen abiertas; correrla dos
 // veces seguidas no cambia nada la segunda vez.
@@ -28,7 +29,7 @@ export async function cierreDelDia(ahora = new Date()) {
     select: { id: true, zonaHoraria: true },
   });
 
-  const total = { citas: 0, fichas: 0, turnos: 0 };
+  const total = { citas: 0, fichas: 0, turnos: 0, listaEspera: 0 };
 
   for (const sede of sedes) {
     const hoy = hoyLocal(sede.zonaHoraria, ahora);
@@ -83,13 +84,19 @@ export async function cierreDelDia(ahora = new Date()) {
         data: { estado: "FINALIZADO" },
       });
 
+      const espera = await tx.listaEspera.updateMany({
+        where: { sedeId: sede.id, estado: "ESPERANDO", fecha: { lt: hoyFecha } },
+        data: { estado: "VENCIDA", resueltaEn: ahora },
+      });
+
+      total.listaEspera += espera.count;
       total.citas += citasNoAtendidas.count + citasAusentes.count;
       total.fichas += fichasNoAtendidas.count + fichasAusentes.count;
       total.turnos += a.count + b.count + c.count;
     });
   }
 
-  if (total.citas || total.fichas || total.turnos) {
+  if (total.citas || total.fichas || total.turnos || total.listaEspera) {
     logger.info(total, "Cierre del día: registros cerrados");
   }
   return total;
